@@ -32,18 +32,24 @@
 - Edge client: edge-service
 - Development test client: living-voices-test
 
-## Proposed Roles
+## Roles
 
-- learner
-- committee
+- learner: Access public recordings with consent.
+- committee: Register recordings, access recordings with consent, and update consent and privacy settings for recordings they own.
 
-## Proposed Main Business Task
+## Main Business Task
 
 Recording registration, consent management, and access control based on user permissions.
 
 ## API Contract
 
-To be finalized by the team.
+| Method | Path at Edge | Required Role | Request Body | Responses |
+|---|---|---|---|---|
+| POST | /recording/recordings | committee | title, language, consentGranted, isPublic | 201 Created, 400, 401, 403 |
+| GET | /recording/recordings/{id} | learner or committee | None | 200 OK, 401, 403, 404 |
+| PUT | /recording/recordings/{id}/consent | committee (owner only) | consentGranted, isPublic | 200 OK, 400, 401, 403, 404, 409 |
+
+still a work in progress
 
 ## Event Contract
 
@@ -58,4 +64,5 @@ The exact JSON payload will be finalized by the team.
 
 ## Status
 
-Initial draft. All members must review and agree on the contracts before implementation. Future contract changes require a pull request approved by all three members.
+API contract defined. Event contract pending finalization.
+Future contract changes require a pull request approved by all three members.
