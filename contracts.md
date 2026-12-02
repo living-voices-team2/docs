@@ -62,6 +62,10 @@ still a work in progress
 
 The exact JSON payload will be finalized by the team.
 
+### Known Limitation
+
+If the application crashes between the database commit and event publication, the event may be lost (the dual-write problem). A transactional outbox will address this in a later sprint.
+
 ## Status
 
 API contract defined. Event contract pending finalization.
