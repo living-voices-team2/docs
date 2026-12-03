@@ -31,7 +31,7 @@ Create a new workspace and clone the repositories:
     mkdir -p ~/Developer/LivingVoices-fresh
     cd ~/Developer/LivingVoices-fresh
 
-    for repo in living-voices-deployment recording-service transcription-service dictionary-service edge-service docs ci-templates; do
+    for repo in living-voices-deployment recording-service transcription-service dictionary-service edge-service docs; do
         git clone https://github.com/living-voices-team2/$repo.git
     done
 
@@ -485,15 +485,23 @@ Initial verification performed by Pratik on December 2, 2026.
 
 ## Independent Fresh Clone Verification
 
-- Verifier: Pending
-- Date: Pending
-- Environment: Pending
-- Result: Pending
-- Issues encountered: Pending
+- Verifier: Nikhil Patel
+- Date: December 2, 2026
+- Environment: Windows 11 with Ubuntu WSL
+- Result: Passed
+- Outstanding issues: None
 
-A teammate who did not write this script must execute
-the full demonstration from a fresh clone on their own
-machine. Update this section with the actual results.
+Nikhil independently cloned the six project repositories
+and completed the integration testing on his own machine.
+The required functionality was successfully verified.
+
+The Sprint 1 demonstration was recorded and uploaded to
+the documentation repository.
+
+Video: [Sprint 1 Demonstration](demo.mp4)
+
+Duration: 4 minutes and 9 seconds, within the required
+five-minute limit.
 
 ## Development Security Notice
 
