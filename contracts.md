@@ -179,13 +179,28 @@ Ethan and Pratik will coordinate its initialization.
 - Edge client: edge-service
 - Development test client: living-voices-test
 - Existing roles: learner and committee.
-- User identities must come from authenticated tokens.
+- Proposed roles: transcriber and translator.
+- User identities come from authenticated JWT claims.
 - Every business service validates incoming JWTs.
 - Edge Service relays the authenticated user's token.
 - Application-level errors use RFC 9457 Problem Details.
 
-Existing Sprint 1 role restrictions remain in effect
-unless explicitly revised through an approved contract change.
+### Proposed Development Users
+
+| User | Realm Roles |
+|---|---|
+| learner1 | learner |
+| committee1 | committee |
+| transcriber1 | learner, transcriber |
+| translator1 | learner, translator |
+
+The learner role preserves compatibility with existing
+Recording Service authorization for public, consented recordings.
+
+Private recording and community permissions require team approval.
+
+Deployment PR #4 contains the proposed configuration.
+Runtime verification is pending.
 
 ## Recording Service — Nikhil
 
@@ -234,49 +249,86 @@ committee members, subject to the agreed project rules.
 
 Jira: LV-14, LV-15, LV-58
 
-### Proposed Data Model
+Implementation: transcription-service PR #4.
 
-- id
-- recordingId
-- transcriberId
-- translatorId
-- transcribedText
-- translatedText
-- dateTranscribed
-- dateTranslated
+22 local automated tests and both GitHub Actions checks passed.
+Shared interface approval and end-to-end integration are pending.
 
-Claim state and concurrency controls must also be
-represented in the service's data model.
+### Data Model
 
-### Proposed API Contracts
+Table: transcription_work
 
-| Method | Path at Edge | Purpose |
+- id: generated primary key.
+- recordingId: unique source recording identifier.
+- transcriberId: nullable authenticated username.
+- translatorId: nullable authenticated username.
+- transcribedText: nullable text.
+- translatedText: nullable text.
+- dateTranscribed: nullable completion timestamp.
+- dateTranslated: nullable completion timestamp.
+
+A null username represents an unclaimed assignment.
+Schema changes use Flyway migrations.
+
+### API Contracts
+
+| Method | Path at Edge | Required Role |
 |---|---|---|
-| GET | /transcription/work | View available work |
-| POST | /transcription/work/{id}/claim | Claim work |
-| PUT | /transcription/work/{id}/transcription | Submit transcription |
-| PUT | /transcription/work/{id}/translation | Submit translation |
-| GET | /transcription/work/{id} | Retrieve permitted content |
+| GET | /transcription/work | transcriber or translator |
+| POST | /transcription/work/{id}/claim | matching work role |
+| PUT | /transcription/work/{id}/transcription | assigned transcriber |
+| PUT | /transcription/work/{id}/translation | assigned translator |
+| GET | /transcription/work/{id} | transcriber or translator |
+
+All operations require current source recording access.
+
+Claim request example:
+
+    {"type": "TRANSCRIPTION"}
+
+Supported types: TRANSCRIPTION and TRANSLATION.
+
+Claim response example:
+
+    {
+      "id": 1,
+      "recordingId": 1,
+      "type": "TRANSCRIPTION",
+      "claimedBy": "transcriber1"
+    }
+
+Submission request example:
+
+    {"content": "Completed transcription or translation text"}
+
+Available work responses contain id, recordingId, and
+availableTypes. Retrieval and submission responses contain
+the authorized work record.
 
 ### Business Rules
 
-- Only authorized users may claim or submit work.
-- Concurrent claims must not incorrectly assign the same
-  work to multiple users.
-- Submission identity comes from the authenticated token.
-- Submission must respect the agreed work ownership rules.
-- Recording consent and access restrictions must be enforced.
-- Restricted content must not be returned to unauthorized users.
-- Existing RecordingRegistered event consumption is preserved.
+- One work record per recording.
+- Atomic database updates prevent duplicate claims.
+- Translation requires completed transcription.
+- Only the assigned user may submit the corresponding work.
+- Submission content must not be blank.
+- Completed submissions cannot currently be overwritten.
+- Identity comes from the JWT preferred_username claim.
+- User-facing operations check current recording access.
+- Successful transcription raises TranscriptionCompleted.
+- Successful responses return HTTP 200.
 
-Proposed successful responses are HTTP 200 or 201,
-depending on the operation.
+### Error Responses
 
-Invalid input returns 400, missing authentication 401,
-denied access 403, missing resources 404, and conflicting
-claims or updates 409.
+- 400: invalid request.
+- 401: unauthenticated request.
+- 403: unauthorized role, ownership, or recording access.
+- 404: work item not found.
+- 409: work already claimed, completed, or unavailable.
+- 503: recording authorization service unavailable.
 
-Exact role permissions and request bodies require team approval.
+The current implementation consumes RecordingRegistered directly.
+Notification Service forwarding remains pending integration.
 
 ## Dictionary Service — Alexis
 
@@ -322,10 +374,27 @@ Jira: LV-59
 
 ### Proposed Responsibilities
 
-- Receive asynchronous events published by Recording Service.
-- Use a separate durable RabbitMQ consumer group.
-- Detect duplicate events using persistent event identifiers.
-- Perform the notification behavior agreed upon by the team.
+Notification Service coordinates notifications between
+Recording Service and Transcription Service.
+
+1. Recording Service registers a recording.
+2. Recording Service publishes RecordingRegistered.
+3. Notification Service receives the event.
+4. Notification Service forwards TranscriptionRequested
+   and coordinates notification of eligible transcribers.
+5. Transcription Service creates available work.
+6. A transcriber claims and completes transcription.
+7. Transcription Service publishes TranscriptionCompleted.
+8. Notification Service notifies eligible translators.
+9. A translator claims and completes translation.
+
+Notifications should correspond to available work and
+must respect current consent and access restrictions.
+
+- Use durable RabbitMQ consumer groups.
+- Persist processed event identifiers.
+- Prevent duplicate notification side effects.
+- Publish forwarded events after database commit.
 - Provide automated tests and health endpoints.
 
 Real email or SMS delivery is not assumed to be required.
@@ -336,38 +405,89 @@ JWTs and enforce agreed authorization rules.
 Notification Service must not expose protected recording
 content to unauthorized users.
 
+Recipient selection, notification storage, delivery mechanism,
+and notification timing require team approval.
+
 ## RabbitMQ Event Contracts
 
 ### RecordingRegistered
 
 - Destination: recording-registered
 - Producer: recording-service
-- Existing consumer: transcription-service
-- Proposed additional consumer: notification-service
+- Producer binding: recordingRegistered-out-0
+- Current consumer: transcription-service
+- Proposed final consumer: notification-service
+- Consumer binding: recordingRegistered-in-0
 - Content type: application/json
 
 Payload:
 
-{
-  "eventId": "c8f04996-449e-4aad-8687-0813b04e1631",
-  "recordingId": 1
-}
+    {
+      "eventId": "c8f04996-449e-4aad-8687-0813b04e1631",
+      "recordingId": 1
+    }
 
-Existing producer binding:
-
-- recordingRegistered-out-0
-
-Consumer binding in each subscribing service:
-
-- recordingRegistered-in-0
-
-Durable queues:
+Current durable queue:
 
 - recording-registered.transcription-service
-- recording-registered.notification-service (proposed)
 
-Each service has its own consumer group so both services
-can receive the same event independently.
+Proposed durable queue:
+
+- recording-registered.notification-service
+
+The direct Transcription Service consumer remains available
+during development until forwarding is integrated.
+
+### TranscriptionRequested — Proposed Event
+
+- Destination: transcription-requested
+- Producer: notification-service
+- Consumer: transcription-service
+- Producer binding: transcriptionRequested-out-0
+- Consumer binding: transcriptionRequested-in-0
+- Consumer group: transcription-service
+- Durable queue: transcription-requested.transcription-service
+- Content type: application/json
+
+Payload:
+
+    {
+      "eventId": "6f1c2a52-3c1b-4b8e-9f43-0d1e9a7d5c11",
+      "recordingId": 1
+    }
+
+The forwarded event initializes available transcription work.
+
+The forwarded event requires its own unique eventId.
+Work creation remains idempotent by recordingId.
+
+This proposed event is not yet implemented.
+
+### TranscriptionCompleted
+
+- Destination: transcription-completed
+- Producer: transcription-service
+- Producer binding: transcriptionCompleted-out-0
+- Proposed consumer: notification-service
+- Consumer binding: transcriptionCompleted-in-0
+- Consumer group: notification-service
+- Durable queue: transcription-completed.notification-service
+- Content type: application/json
+
+Payload:
+
+    {
+      "eventId": "960fef58-3fd3-4cf1-a452-fffb37cb0351",
+      "recordingId": 1
+    }
+
+Published after successful transcription submission commits.
+
+Notification Service uses this event to notify eligible
+translators that translation work is available.
+
+The publisher passed a real RabbitMQ integration test.
+Notification Service consumption remains unverified.
 
 ### ConsentRevoked — Proposed Event
 
@@ -444,16 +564,43 @@ treated as proof of current authorization.
 ## Signature Challenge
 
 Jira: LV-58
+
 Lead: Nikhil
 
-Recording Service is the authoritative source for recording
-consent and permission information.
+Recording Service is the authoritative source of consent
+and recording access permissions.
 
 Transcription and Dictionary Services must enforce source
 recording restrictions according to the agreed design.
 
-Required revocation behavior, hard cases, and measurements
-must follow the original Living Voices project description.
+Transcription Service relays the user's JWT to
+GET /recordings/{id} when checking source recording access.
+
+- No cached authorization decisions.
+- Connect timeout: 1 second.
+- Read timeout: 2 seconds.
+- Denied recording access prevents protected operations.
+- Unavailable authorization returns HTTP 503.
+- Previously authorized tokens must not bypass revocation.
+
+Local tests verify JWT relay, simulated revocation,
+authorization denial, service failure, and recovery.
+
+### Remaining Verification and Limitations
+
+- Actual cross-service consent revocation tests.
+- Worst-case revocation time measurement.
+- Private recording and community access rules.
+- Concurrent revocation and submission race conditions.
+- Required hard cases from the original project description.
+- Notification behavior following consent revocation.
+
+Per-request authorization does not guarantee cancellation
+of operations already in flight at the time of revocation.
+
+Transcription Service does not currently implement retry
+or a circuit breaker. Required resilient authorization
+is tracked separately under LV-60.
 
 Evidence and limitations will be recorded in:
 
