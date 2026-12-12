@@ -225,7 +225,7 @@ were successfully verified on December 11, 2026.
   and is not suitable for production.
 - Per-request consent checks do not cancel operations already in flight.
 - The designated HPA target requires confirmation.
-- Independent fresh-clone verification requires separate evidence.
+- Independent fresh-clone verification completed by Nikhil Patel. See independent-verification.md.
 
 ## Verification
 

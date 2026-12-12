@@ -734,7 +734,7 @@ were performed and documented.
 
 ### Remaining Verification and Limitations
 
-- Independent fresh-clone execution on another team member's machine.
+- Independent fresh-clone execution confirmed by Nikhil Patel. See independent-verification.md.
 - Project-specific signature challenge requirements and measurements.
 - Confirmation of the designated autoscaling service.
 - Confirmation of community-specific authorization requirements.
