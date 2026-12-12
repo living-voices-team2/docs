@@ -1,512 +1,464 @@
-# Living Voices — Sprint 1 Demo
+# Living Voices — Sprint 2 Final Demo
 
 ## Project Information
 
 - Course: CSCI-P466 Software Engineering II
 - Project: Living Voices
 - Team: Group 2
-- Members: Pratik, Ethan, and Nikhil
 - GitHub: https://github.com/living-voices-team2
+- Demo script: Pratik Patel
+- Demo video: Nikhil Patel
+- Live demonstration target: 15 minutes
 
-## Sprint Goal
+## Demonstration Schedule
 
-Deliver a working microservice walking skeleton with
-authenticated recording registration, consent management,
-role-based access control, and reliable event consumption.
+| Time | Activity |
+|---|---|
+| 0:00–2:00 | Architecture and Kubernetes |
+| 2:00–8:00 | Business flows, failure and fallback |
+| 8:00–11:00 | Consent revocation signature challenge |
+| 11:00–13:00 | Live Kubernetes demonstration |
+| 13:00–15:00 | Results, limitations and buffer |
 
-## 1. Fresh Clone and Platform Startup
+## Preparation Before the Demonstration
 
-### Prerequisites
+The environment should be prepared from fresh GitHub clones
+on a machine that did not author the demo script.
+
+Prerequisites:
 
 - Git
-- Docker Desktop and Docker Compose
+- Docker Desktop
 - Java 21
-- HTTPie
-- Python 3
+- minikube
+- kubectl
+- Tilt
+- Python 3 and requests
 - Web browser
-- Bash or Zsh-compatible terminal
 
-Create a new workspace and clone the repositories:
+Clone all seven repositories into an unused directory:
 
-    mkdir -p ~/Developer/LivingVoices-fresh
-    cd ~/Developer/LivingVoices-fresh
+```bash
+mkdir -p ~/Developer/LivingVoices-Demo
+cd ~/Developer/LivingVoices-Demo
 
-    for repo in living-voices-deployment recording-service transcription-service dictionary-service edge-service docs; do
-        git clone https://github.com/living-voices-team2/$repo.git
-    done
+for repo in \
+    living-voices-deployment \
+    recording-service \
+    transcription-service \
+    dictionary-service \
+    notification-service \
+    edge-service \
+    docs
+do
+    git clone --branch main \
+        "https://github.com/living-voices-team2/$repo.git"
+done
+```
 
-Use an unused workspace and ensure that no previous
-development services are occupying the required ports.
+On macOS, activate Java 21:
 
-Configure the Keycloak hostname on macOS or Linux:
+```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 21)
+export PATH="$JAVA_HOME/bin:$PATH"
+java -version
+```
 
-    grep -q '127.0.0.1 keycloak' /etc/hosts || echo '127.0.0.1 keycloak' | sudo tee -a /etc/hosts
+Configure the local hosts file so that keycloak resolves
+to 127.0.0.1.
 
-On Windows, add the same entry to the system hosts file
-using an administrator account.
+On Windows, use the system hosts file and ensure the
+hostname resolves from the environment running the demo.
 
-Start Docker Desktop.
+Install the verification dependency:
 
-    cd ~/Developer/LivingVoices-fresh/living-voices-deployment
-    docker compose -f docker/docker-compose.yml up -d
-    docker compose -f docker/docker-compose.yml ps
+```bash
+python3 -m pip install requests
+```
 
-Expected: PostgreSQL, Redis, RabbitMQ, and Keycloak
-containers are running.
+Ensure no competing Docker Compose environment or port
+forward is using ports 9000, 8080 or 15672.
 
-Verify infrastructure:
+Start Docker Desktop and run:
 
-    docker exec postgres pg_isready -U user
-    docker exec redis redis-cli ping
-    docker exec rabbitmq rabbitmq-diagnostics -q ping
+```bash
+minikube start -p living-voices \
+    --driver=docker --cpus=4 --memory=6000
 
-Expected: PostgreSQL accepts connections, Redis returns
-PONG, and RabbitMQ responds successfully.
+minikube addons enable metrics-server -p living-voices
 
-Check Keycloak:
+cd ~/Developer/LivingVoices-Demo/living-voices-deployment
 
-    curl -s -o /dev/null -w 'HTTP %{http_code}\n' http://keycloak:8080/realms/LivingVoices/.well-known/openid-configuration
+kubectl kustomize kubernetes/environments/development | \
+    kubectl --context living-voices apply \
+    --dry-run=server -f - -o name
 
-Expected: HTTP 200.
+tilt up --context living-voices
+```
 
-If Keycloak is still starting, retry after startup completes.
+Leave Tilt running in the first terminal.
 
-### Start the four Spring Boot applications
+Open the Tilt dashboard at http://localhost:10350.
 
-Open four separate terminal tabs. Keep all applications
-running throughout the demonstration.
+Wait until all nine workloads are ready.
 
-On macOS, configure Java 21 in each terminal:
+Open a second terminal in the deployment repository for
+the demonstration commands.
 
-    export JAVA_HOME=$(/usr/libexec/java_home -v 21)
-    export PATH="$JAVA_HOME/bin:$PATH"
+Prepare the development fixtures and verify the environment:
 
-On other operating systems, configure JAVA_HOME and PATH
-for the installed Java 21 distribution.
+```bash
+bash scripts/verify-kubernetes.sh
+```
 
-Terminal 1 — Recording Service:
+Expected: all 29 integration checks pass.
 
-    cd ~/Developer/LivingVoices-fresh/recording-service
-    ./gradlew bootRun
+The verification creates synthetic local test data.
 
-Terminal 2 — Transcription Service:
+## 1. System Architecture — 2 Minutes
 
-    cd ~/Developer/LivingVoices-fresh/transcription-service
-    ./gradlew bootRun
+Open architecture.md and explain the application architecture.
 
-Terminal 3 — Dictionary Service:
+Living Voices supports recording registration, consent
+management, transcription, translation and dictionary access.
 
-    cd ~/Developer/LivingVoices-fresh/dictionary-service
-    ./gradlew bootRun
+The application consists of five services:
 
-Terminal 4 — Edge Service:
+- Edge Service
+- Recording Service
+- Transcription Service
+- Dictionary Service
+- Notification Service
 
-    cd ~/Developer/LivingVoices-fresh/edge-service
-    export KEYCLOAK_CLIENT_SECRET="living-voices-dev-edge-secret"
-    ./gradlew bootRun
+The shared platform consists of:
 
-If a Gradle wrapper is not executable, run chmod +x gradlew
-in that repository before starting it.
+- PostgreSQL
+- Redis
+- RabbitMQ
+- Keycloak
 
-Open a fifth terminal for testing:
+Edge is the entry point for authenticated business requests.
+Keycloak authenticates users and supplies role information.
+Redis supports sessions and rate limiting.
+PostgreSQL stores persistent application data.
+RabbitMQ connects asynchronous workflows.
 
-    for port in 9000 9001 9002 9003; do
-        echo "===== Port $port ====="
-        curl -sS -w "\nHTTP %{http_code}\n" "http://localhost:$port/actuator/health/readiness"
-    done
+Show Kubernetes:
 
-Expected: All four endpoints return HTTP 200 and
-{"status":"UP"}.
+```bash
+kubectl --context living-voices get pods
 
-## 2. Authentication and Routing Through Edge
+kubectl --context living-voices get deployments
 
-Before authentication:
+kubectl --context living-voices get hpa
 
-    curl -i http://localhost:9000/user
+curl --fail http://localhost:9000/actuator/health/readiness
+```
 
-Expected: HTTP 401 Unauthorized.
+Expected:
 
-Open a private browser window and visit:
+- Nine ready workloads.
+- Edge readiness reports UP.
+- HPA reports CPU utilization when metrics are available.
 
-    http://localhost:9000/oauth2/authorization/keycloak
+Explain that Kustomize assembles the development environment
+and Tilt builds and deploys the application images.
 
-Log in as learner1 with password password.
+## 2. Key Business Flows — 6 Minutes
 
-Visit:
+All business API requests in the integration demonstration
+are routed through Edge Service.
+
+The verification scripts establish authenticated sessions
+and supply CSRF headers for authorized writes.
+
+### Authentication
+
+Open a private browser window and navigate to:
+
+http://localhost:9000/oauth2/authorization/keycloak
+
+Sign in using an account from the development realm.
+
+Show:
 
 - http://localhost:9000/user
 - http://localhost:9000/recording/whoami
-- http://localhost:9000/transcription/whoami
-- http://localhost:9000/dictionary/whoami
+- http://localhost:9000/notification/whoami
 
-Expected: Every endpoint identifies learner1 with the
-learner role. Each whoami endpoint identifies its own
-microservice.
+Use separate authenticated sessions when demonstrating
+different roles.
 
-Close all private windows and open a new private window.
+Development accounts are defined in the deployment
+repository's Keycloak realm configuration.
 
-Repeat the login using committee1 with password password.
+Do not display passwords or access tokens unnecessarily.
 
-Visit the same four endpoints.
+### Recording and Dictionary Flow
 
-Expected: Every endpoint identifies committee1 with the
-committee role.
+From the deployment repository:
 
-This demonstrates Keycloak authentication, Redis-backed
-sessions, gateway routing, token relay, and JWT validation
-in the downstream services.
+```bash
+bash scripts/verify-kubernetes.sh
+```
 
-## 3. Main Business Task Through Edge
+Explain the Recording and Dictionary section as it runs:
 
-### Generate development test tokens
+1. Committee member and learner authenticate.
+2. A write without a CSRF header returns HTTP 403.
+3. A committee member registers a recording.
+4. A dictionary entry is created through Edge.
+5. The learner reads and searches permitted entries.
+6. The committee member revokes recording consent.
+7. The learner can no longer retrieve the restricted entry.
+8. Search excludes the restricted entry.
+9. Unauthorized writes are rejected.
 
-In the testing terminal:
+Expected: all 11 Recording and Dictionary checks pass.
 
-    COMMITTEE_TOKEN=$(curl -fsS -X POST http://keycloak:8080/realms/LivingVoices/protocol/openid-connect/token -d "grant_type=password" -d "client_id=living-voices-test" -d "username=committee1" -d "password=password" | python3 -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')
+### Transcription, Translation and Notifications
 
-    LEARNER_TOKEN=$(curl -fsS -X POST http://keycloak:8080/realms/LivingVoices/protocol/openid-connect/token -d "grant_type=password" -d "client_id=living-voices-test" -d "username=learner1" -d "password=password" | python3 -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')
+Explain the second section of the same integration script:
 
-Tokens expire after five minutes. Repeat these commands
-if an authenticated request returns 401 due to expiration.
+1. A committee member registers a recording.
+2. RecordingRegistered is published to RabbitMQ.
+3. Notification Service persists a transcription notification.
+4. Notification Service publishes TranscriptionRequested.
+5. Transcription Service creates available work.
+6. A transcriber claims and submits the transcription.
+7. TranscriptionCompleted is published.
+8. Notification Service persists a translation notification.
+9. A translator claims and submits translation work.
+10. Completed content is retrieved.
+11. Consent is revoked.
+12. Further access by transcriber and translator is denied.
 
-Do not print or share the access tokens.
+Expected: all 18 checks pass.
 
-### Create a public recording
+Explain that premature translation returns HTTP 409,
+demonstrating enforcement of workflow ordering.
 
-    http POST http://localhost:9001/recordings "Authorization:Bearer $COMMITTEE_TOKEN" title="Sprint 1 Demo Recording" language="Gujarati" consentGranted:=true isPublic:=true
+Show the RabbitMQ consumers:
 
-Expected: HTTP 201 Created, owner committee1, consentGranted
-true, isPublic true, and version 1.
+```bash
+kubectl --context living-voices exec deployment/rabbitmq -- \
+    rabbitmqctl list_queues \
+    name messages_ready messages_unacknowledged consumers
+```
 
-Save the returned recording ID:
+Expected queues:
 
-    printf 'Enter the new public recording ID: '
-    read PUBLIC_ID
+- transcription-requested.transcription-service
+- recording-registered.notification-service
+- transcription-completed.notification-service
 
-In the authenticated committee browser window, visit:
+After successful processing, messages should be acknowledged
+and each queue should have an active consumer.
 
-    http://localhost:9000/recording/recordings/PUBLIC_ID
+Notifications are persisted in the database. Individual
+email or external message delivery is not implemented.
 
-Replace PUBLIC_ID in the URL with the actual numeric ID.
+### Safe Fallback
 
-Expected: HTTP 200 and the registered recording JSON.
+Ensure Dictionary and Recording each have one ready replica.
 
-Repeat using a separate learner browser session.
+Run:
 
-Expected: HTTP 200 because the recording is public and
-consent has been granted.
+```bash
+python3 scripts/demonstrations/degradation.py
+```
 
-Keep this public recording unchanged for the demonstration.
+Explain:
 
-## 4. Recording API Business Rules
+- Dictionary Service checks access synchronously with Recording.
+- The authenticated user's JWT is relayed.
+- Calls use timeouts, retries and a circuit breaker.
+- When Recording becomes unavailable, Dictionary denies access.
+- The script restores Recording Service automatically.
 
-State-changing requests are sent directly to Recording
-Service using development test tokens. Browser writes
-through Edge would require a CSRF token.
+Expected:
 
-### Public recording access
+- Baseline access returns HTTP 200.
+- Outage requests are safely denied.
+- Recovery returns HTTP 200.
+- Dictionary pod identity remains unchanged.
 
-    http GET http://localhost:9001/recordings/$PUBLIC_ID "Authorization:Bearer $COMMITTEE_TOKEN"
+If the script reports a failure, describe the actual result
+rather than claiming success.
 
-    http GET http://localhost:9001/recordings/$PUBLIC_ID "Authorization:Bearer $LEARNER_TOKEN"
+## 3. Signature Challenge — 3 Minutes
 
-Expected: Both return HTTP 200.
+The Living Voices signature challenge concerns consent
+revocation across recording and derived content.
 
-### Unauthenticated access
+Recording Service is the authoritative source of consent.
 
-    http GET http://localhost:9001/recordings/$PUBLIC_ID
+Transcription and Dictionary enforce access restrictions
+using the source recording's current authorization state.
 
-Expected: HTTP 401 Unauthorized with a Bearer authentication
-challenge and an empty response body.
+Previously issued authentication tokens do not by themselves
+grant continued access to revoked recording content.
 
-### Committee registers a private recording
+Refer to:
 
-    http POST http://localhost:9001/recordings "Authorization:Bearer $COMMITTEE_TOKEN" title="Private Recording Test" language="Gujarati" consentGranted:=true isPublic:=false
+- signature-challenge.md
+- transcription-integration.md
 
-Expected: HTTP 201 Created, version 1.
+Show the consent revocation results from the integration run:
 
-Save the returned ID:
+- Dictionary retrieval after revocation: HTTP 404.
+- Restricted dictionary entries excluded from search.
+- Unauthorized dictionary write: HTTP 403.
+- Transcriber after revocation: HTTP 403.
+- Translator after revocation: HTTP 403.
 
-    printf 'Enter the new private recording ID: '
-    read PRIVATE_ID
+The earlier transcription integration measurements observed
+access denial responses of 26.97 ms and 44.36 ms.
 
-### Unauthorized registration
+These are individual observed response times, not a
+guaranteed maximum revocation time.
 
-    http POST http://localhost:9001/recordings "Authorization:Bearer $LEARNER_TOKEN" title="Unauthorized Recording" language="Gujarati" consentGranted:=true isPublic:=true
+Show the additional hard-case tests and measurements
+documented in the final signature challenge report.
 
-Expected: HTTP 403 Forbidden. The security filter returns
-an empty body and an insufficient_scope Bearer challenge.
+Discuss limitations, including requests that were already
+authorized and in progress before consent was revoked.
 
-### Invalid registration
+## 4. Live Kubernetes Demonstration — 2 Minutes
 
-    http POST http://localhost:9001/recordings "Authorization:Bearer $COMMITTEE_TOKEN" title="" language="Gujarati" consentGranted:=true isPublic:=true
+Use the self-healing demonstration.
 
-Expected: HTTP 400 with application/problem+json and
-detail "Invalid request content."
+For this live demonstration, show Transcription Service
+pod replacement while another replica remains available.
 
-### Nonexistent recording
+Before this section, scale Transcription Service:
 
-    http GET http://localhost:9001/recordings/999999 "Authorization:Bearer $COMMITTEE_TOKEN"
+```bash
+kubectl --context living-voices scale \
+    deployment/transcription-service --replicas=2
 
-Expected: HTTP 404 with application/problem+json and
-detail "Recording with ID 999999 was not found."
+kubectl --context living-voices rollout status \
+    deployment/transcription-service --timeout=180s
+```
 
-### Private recording access
+Confirm both replicas are ready:
 
-    http GET http://localhost:9001/recordings/$PRIVATE_ID "Authorization:Bearer $COMMITTEE_TOKEN"
+```bash
+kubectl --context living-voices get pods \
+    -l app=transcription-service
+```
 
-Expected: HTTP 200.
+Open the authenticated transcriber browser session at:
 
-    http GET http://localhost:9001/recordings/$PRIVATE_ID "Authorization:Bearer $LEARNER_TOKEN"
+http://localhost:9000/transcription/work
 
-Expected: HTTP 403 with application/problem+json and
-detail "Recording access denied".
+Confirm the endpoint returns successfully.
 
-### Unauthorized consent update
+Delete one of the two pods:
 
-    http PUT http://localhost:9001/recordings/$PRIVATE_ID/consent "Authorization:Bearer $LEARNER_TOKEN" consentGranted:=true isPublic:=true
+```bash
+POD=$(kubectl --context living-voices get pods \
+    -l app=transcription-service \
+    -o jsonpath='{.items[0].metadata.name}')
 
-Expected: HTTP 403 Forbidden from the security filter.
+kubectl --context living-voices delete pod \
+    "$POD" --wait=false
 
-### Owner updates recording privacy
+kubectl --context living-voices get pods \
+    -l app=transcription-service -w
+```
 
-    http PUT http://localhost:9001/recordings/$PRIVATE_ID/consent "Authorization:Bearer $COMMITTEE_TOKEN" consentGranted:=true isPublic:=true
+Refresh the authenticated work endpoint while Kubernetes
+replaces the deleted pod.
 
-Expected: HTTP 200, isPublic true, version 2.
+Explain that Kubernetes maintains the desired replica count,
+while the remaining ready replica can continue serving requests.
 
-    http GET http://localhost:9001/recordings/$PRIVATE_ID "Authorization:Bearer $LEARNER_TOKEN"
+Stop the watch with Ctrl+C once the replacement is ready.
 
-Expected: HTTP 200.
+Restore the deployment:
 
-### Owner revokes consent
+```bash
+kubectl --context living-voices scale \
+    deployment/transcription-service --replicas=1
 
-    http PUT http://localhost:9001/recordings/$PRIVATE_ID/consent "Authorization:Bearer $COMMITTEE_TOKEN" consentGranted:=false isPublic:=true
+kubectl --context living-voices rollout status \
+    deployment/transcription-service --timeout=180s
+```
 
-Expected: HTTP 200, consentGranted false, version 3.
+The measured results of all three mandatory Kubernetes
+demonstrations are documented in the deployment repository's
+docs/kubernetes.md.
 
-    http GET http://localhost:9001/recordings/$PRIVATE_ID "Authorization:Bearer $COMMITTEE_TOKEN"
+They include:
 
-    http GET http://localhost:9001/recordings/$PRIVATE_ID "Authorization:Bearer $LEARNER_TOKEN"
+- Rolling update with preStop: 2185 requests, zero failures.
+- Rolling update without preStop: 2168 requests, 16 failures.
+- Transcription self-healing: 11.00 seconds.
+- Dictionary self-healing: 10.99 seconds.
+- Safe dependency outage and automatic recovery.
+- All three circuit breaker state transitions.
 
-Expected: Both return HTTP 403 with application/problem+json
-and detail "Recording access denied".
+These are previously measured results. The live demonstration
+should report its actual outcome.
 
-### Automated ownership and concurrency verification
+## 5. Final Results and Limitations — 2 Minutes
 
-    cd ~/Developer/LivingVoices-fresh/recording-service
+Summarize the system:
 
-    JAVA_TOOL_OPTIONS="-Dapi.version=1.44" ./gradlew test --no-daemon --rerun-tasks
+- All five application services run on Kubernetes.
+- All four platform services run on Kubernetes.
+- All 29 Docker Compose integration checks passed.
+- All 29 Kubernetes integration checks passed.
+- All 22 Transcription Service automated tests passed.
+- All three required Kubernetes demonstrations were performed.
+- Kubernetes manifests passed CI validation.
 
-Expected: BUILD SUCCESSFUL.
+Show GitHub Actions and published GHCR packages.
 
-Relevant tests:
+Confirm both latest and commit-SHA tags are accessible before
+claiming that image publication is complete.
 
-- RecordingAccessTests.accessDecision
-- RecordingRepositoryTests.onlyOwnerCanUpdateConsent
-- RecordingRepositoryTests.conflictingUpdate
-- RecordingControllerMvcTests.whenConflictingUpdateThen409
+Discuss known limitations:
 
-The repository test verifies actual database optimistic
-locking. The controller test verifies that an optimistic
-locking exception maps to HTTP 409 and a Problem Details
-response.
-
-Expected conflict detail:
-"Recording was modified by another request."
-
-The non-owner update and HTTP 409 cases were verified by
-automated tests rather than separate manual HTTP requests.
-
-## 5. RabbitMQ Event and Idempotent Consumer
-
-Recording registration publishes a RecordingRegistered
-event after the database transaction commits.
-
-Return to the Transcription Service terminal.
-
-Find the log corresponding to the public recording
-created in Section 3:
-
-    Recording <recordingId> registered. Event ID: <eventId>
-
-Copy the actual event UUID from this log.
-
-In the testing terminal:
-
-    printf 'Enter the event UUID from the consumer log: '
-    read EVENT_ID
-
-Verify the event is stored in PostgreSQL:
-
-    docker exec postgres psql -U user -d transcription -c "SELECT event_id, processed_at FROM processed_event WHERE event_id = '$EVENT_ID';"
-
-Expected: Exactly one row containing the event UUID
-and its original processing timestamp.
-
-### Republish the event
-
-Open:
-
-    http://localhost:15672
-
-Log in with username user and password password.
-
-1. Open Queues and Streams.
-2. Select recording-registered.transcription-service.
-3. Expand Publish message.
-4. Set the content_type property to application/json.
-5. Enter the original event payload using the actual
-   event UUID and public recording ID.
-
-Generate the exact JSON to paste into the payload field:
-
-    printf '{"eventId":"%s","recordingId":%s}\n' "$EVENT_ID" "$PUBLIC_ID"
-
-6. Click Publish message.
-
-Expected Transcription Service log:
-
-    Duplicate event <eventId>: ignored
-
-Query the database again:
-
-    docker exec postgres psql -U user -d transcription -c "SELECT event_id, processed_at FROM processed_event WHERE event_id = '$EVENT_ID';"
-
-Expected: Exactly one row with the original processing
-timestamp unchanged.
-
-This verifies that duplicate events do not cause repeated
-processing.
-
-Known limitation: A crash between transaction commit and
-event publication may lose an event. A transactional
-outbox is planned for a future sprint.
-
-## 6. Redis Sessions and Rate Limiting
-
-Log in through Edge as committee1 and visit:
-
-    http://localhost:9000/recording/whoami
-
-In the testing terminal:
-
-    docker exec redis redis-cli KEYS '*'
-
-Expected: Keys beginning with living-voices:edge:sessions:
-
-The rate limiter uses:
-
-- Replenish rate: 10 tokens per second.
-- Burst capacity: 20 tokens.
-- Requested tokens: 1 per request.
-
-Start monitoring rate-limiting keys in the testing terminal:
-
-    while true; do
-        docker exec redis redis-cli --scan --pattern '*request_rate_limiter*'
-        sleep 0.2
-    done
-
-In the authenticated Chrome window, open the Developer
-Console using Command + Option + J on macOS or
-Control + Shift + J on Windows/Linux.
-
-Run the following JavaScript in the browser console:
-
-    Promise.all(
-        Array.from({length: 40}, () =>
-            fetch("/recording/whoami").then(r => r.status)
-        )
-    ).then(results => console.log(
-        results.reduce((counts, status) => {
-            counts[status] = (counts[status] || 0) + 1;
-            return counts;
-        }, {})
-    ));
-
-Expected: A mixture of HTTP 200 and HTTP 429 responses.
-
-Observed during integration testing on December 2, 2026:
-
-    {200: 20, 429: 20}
-
-The same result was observed twice. Exact counts may vary
-with request timing.
-
-The Redis monitoring terminal should display keys ending
-in .tokens and .timestamp.
-
-Press Control + C in the monitoring terminal to stop
-the loop.
-
-The rate-limiting keys expire quickly, so monitoring
-during the request burst is necessary to observe them.
-
-## 7. Jira Sprint Review
-
-Open the team's Living Voices Jira project.
-
-1. Open the Sprint 1 board.
-2. Show completed stories and subtasks.
-3. Show story point estimates and actual logged hours.
-4. Open the Sprint 1 burndown chart.
-5. Capture the burndown screenshot for sprint-1.md.
-6. Discuss completed work and remaining backlog items.
-
-Do not mark unfinished issues as completed.
-
-## Integration Verification Summary
-
-Initial verification performed by Pratik on December 2, 2026.
-
-| Test | Result |
-|---|---|
-| Platform infrastructure | Passed |
-| Four readiness endpoints | Passed |
-| Unauthenticated access rejection | Passed |
-| Learner authentication | Passed |
-| Committee authentication | Passed |
-| All three gateway routes | Passed |
-| Recording retrieval through Edge | Passed |
-| Recording registration | Passed |
-| Input validation | Passed |
-| Privacy and consent management | Passed |
-| Role-based authorization | Passed |
-| Nonexistent recording handling | Passed |
-| Owner-only updates | Automated test passed |
-| Optimistic locking | Automated test passed |
-| HTTP 409 handling | Automated controller test passed |
-| Recording automated test suite | BUILD SUCCESSFUL |
-| RabbitMQ event delivery | Passed |
-| Duplicate event handling | Passed |
-| Redis session storage | Passed |
-| Redis rate-limiting keys | Passed |
-| Rate-limiting request burst | 20 HTTP 200, 20 HTTP 429 |
+- Event publication after commit has a possible dual-write gap.
+- Notifications are persisted rather than sent externally.
+- Development platform services are single-instance deployments.
+- No production availability or revocation-time guarantee is made.
 
 ## Independent Fresh Clone Verification
 
-- Verifier: Nikhil Patel
-- Date: December 2, 2026
-- Environment: Windows 11 with Ubuntu WSL
-- Result: Passed
-- Outstanding issues: None
+Pratik rebuilt all five applications from newly cloned
+main branches on December 11, 2026.
 
-Nikhil independently cloned the six project repositories
-and completed the integration testing on his own machine.
-The required functionality was successfully verified.
+All 29 integration checks passed using the existing
+development Kubernetes cluster.
 
-The Sprint 1 demonstration was recorded and uploaded to
-the documentation repository.
+A separate-machine verification is still required.
 
-Video: [Sprint 1 Demonstration](demo.mp4)
+Record the independent verifier, machine, date, results
+and any setup issues after that test is completed.
 
-Duration: 4 minutes and 9 seconds, within the required
-five-minute limit.
+## Supporting Documentation
 
-## Development Security Notice
+- architecture.md
+- contracts.md
+- signature-challenge.md
+- transcription-integration.md
+- sprint-2.md
 
-All test credentials and client secrets used in this
-demonstration are exclusively for local development.
+Kubernetes setup, demonstrations and raw evidence:
 
-Do not expose the services publicly or use these
-credentials in production.
+https://github.com/living-voices-team2/living-voices-deployment/tree/main/docs
+
+## Previous Sprint
+
+The Sprint 1 demonstration script is preserved in
+sprint-1-demo.md.
+
+The original Sprint 1 video remains in demo.mp4.
+
+## Security Notice
+
+All demonstration data and credentials are intended for
+local development only.
