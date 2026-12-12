@@ -132,7 +132,7 @@ Future contract changes require a pull request approved by all three members.
 - Members: Pratik Patel, Ethan Pautsch, Nikhil Patel, Alexis
 - Sprint: Sprint 2 — Final Sprint
 - Deadline: December 11, 2026, 11:59 PM
-- Status: Proposed contracts pending team approval.
+- Status: Updated to reflect the implemented Sprint 2 system.
 
 The Sprint 1 contracts above remain the verified baseline.
 Changes to existing interfaces must be agreed upon by the team.
@@ -162,15 +162,11 @@ application manifests, and CI/CD configuration.
 | recording-service | 9001 | recording | /recording |
 | transcription-service | 9002 | transcription | /transcription |
 | dictionary-service | 9003 | dictionary | /dictionary |
-| notification-service | 9004 (proposed) | notification (proposed) | /notification (if needed) |
+| notification-service | 9004 | notification | /notification |
 
-Notification Service was introduced during the
-architecture meeting. Its exact notification behavior
-and API requirements must be confirmed by the team.
-
-A separate notification database is proposed to
-support persistent duplicate-event detection.
-Ethan and Pratik will coordinate its initialization.
+Notification Service is integrated into Docker Compose
+and Kubernetes. It uses a separate PostgreSQL database
+for persistent notifications and duplicate-event detection.
 
 ## Authentication and Security
 
@@ -178,14 +174,13 @@ Ethan and Pratik will coordinate its initialization.
 - Issuer: http://keycloak:8080/realms/LivingVoices
 - Edge client: edge-service
 - Development test client: living-voices-test
-- Existing roles: learner and committee.
-- Proposed roles: transcriber and translator.
+- Existing roles: learner, committee, transcriber and translator.
 - User identities come from authenticated JWT claims.
 - Every business service validates incoming JWTs.
 - Edge Service relays the authenticated user's token.
 - Application-level errors use RFC 9457 Problem Details.
 
-### Proposed Development Users
+### Development Users
 
 | User | Realm Roles |
 |---|---|
@@ -199,8 +194,8 @@ Recording Service authorization for public, consented recordings.
 
 Private recording and community permissions require team approval.
 
-Deployment PR #4 contains the proposed configuration.
-Runtime verification is pending.
+Development authentication was verified through Edge
+for committee, learner, transcriber and translator accounts.
 
 ## Recording Service — Nikhil
 
@@ -252,7 +247,7 @@ Jira: LV-14, LV-15, LV-58
 Implementation: transcription-service PR #4.
 
 22 local automated tests and both GitHub Actions checks passed.
-Shared interface approval and end-to-end integration are pending.
+End-to-end integration passed in Docker Compose and Kubernetes.
 
 ### Data Model
 
@@ -327,8 +322,9 @@ the authorized work record.
 - 409: work already claimed, completed, or unavailable.
 - 503: recording authorization service unavailable.
 
-The current implementation consumes RecordingRegistered directly.
-Notification Service forwarding remains pending integration.
+The current implementation consumes TranscriptionRequested
+from Notification Service. The previous direct RecordingRegistered
+consumer was replaced during Sprint 2 integration.
 
 ## Dictionary Service — Alexis
 
@@ -343,7 +339,7 @@ Jira: LV-16, LV-17, LV-60
 - transcriptionId
 - dictionaryUserId
 
-### Proposed API Contracts
+### API Contracts
 
 | Method | Path at Edge | Purpose |
 |---|---|---|
@@ -362,7 +358,7 @@ Jira: LV-16, LV-17, LV-60
 - Invalid and unauthorized requests are rejected.
 - Schema changes use Flyway migrations.
 
-Entry creation is proposed to return HTTP 201.
+Entry creation returned HTTP 201 during integration testing.
 Successful reads return HTTP 200.
 
 Exact role permissions, search behavior, and request
@@ -372,7 +368,7 @@ validation require team approval.
 
 Jira: LV-59
 
-### Proposed Responsibilities
+### Implemented Notification Responsibilities
 
 Notification Service coordinates notifications between
 Recording Service and Transcription Service.
@@ -380,12 +376,12 @@ Recording Service and Transcription Service.
 1. Recording Service registers a recording.
 2. Recording Service publishes RecordingRegistered.
 3. Notification Service receives the event.
-4. Notification Service forwards TranscriptionRequested
-   and coordinates notification of eligible transcribers.
+4. Notification Service persists a transcription notification
+   and publishes TranscriptionRequested after commit.
 5. Transcription Service creates available work.
 6. A transcriber claims and completes transcription.
 7. Transcription Service publishes TranscriptionCompleted.
-8. Notification Service notifies eligible translators.
+8. Notification Service persists a translation notification.
 9. A translator claims and completes translation.
 
 Notifications should correspond to available work and
@@ -405,8 +401,9 @@ JWTs and enforce agreed authorization rules.
 Notification Service must not expose protected recording
 content to unauthorized users.
 
-Recipient selection, notification storage, delivery mechanism,
-and notification timing require team approval.
+Notifications are persisted in PostgreSQL.
+External delivery and individual recipient selection are not implemented.
+The service exposes an authenticated whoami endpoint through Edge.
 
 ## RabbitMQ Event Contracts
 
@@ -415,8 +412,7 @@ and notification timing require team approval.
 - Destination: recording-registered
 - Producer: recording-service
 - Producer binding: recordingRegistered-out-0
-- Current consumer: transcription-service
-- Proposed final consumer: notification-service
+- Consumer: notification-service
 - Consumer binding: recordingRegistered-in-0
 - Content type: application/json
 
@@ -427,18 +423,14 @@ Payload:
       "recordingId": 1
     }
 
-Current durable queue:
-
-- recording-registered.transcription-service
-
-Proposed durable queue:
+Active durable queue:
 
 - recording-registered.notification-service
 
-The direct Transcription Service consumer remains available
-during development until forwarding is integrated.
+The direct Transcription Service consumer is no longer
+part of the final event flow.
 
-### TranscriptionRequested — Proposed Event
+### TranscriptionRequested
 
 - Destination: transcription-requested
 - Producer: notification-service
@@ -461,14 +453,14 @@ The forwarded event initializes available transcription work.
 The forwarded event requires its own unique eventId.
 Work creation remains idempotent by recordingId.
 
-This proposed event is not yet implemented.
+Implemented and verified through end-to-end integration testing.
 
 ### TranscriptionCompleted
 
 - Destination: transcription-completed
 - Producer: transcription-service
 - Producer binding: transcriptionCompleted-out-0
-- Proposed consumer: notification-service
+- Consumer: notification-service
 - Consumer binding: transcriptionCompleted-in-0
 - Consumer group: notification-service
 - Durable queue: transcription-completed.notification-service
@@ -483,11 +475,11 @@ Payload:
 
 Published after successful transcription submission commits.
 
-Notification Service uses this event to notify eligible
-translators that translation work is available.
+Notification Service uses this event to persist a
+translation notification indicating that work is available.
 
 The publisher passed a real RabbitMQ integration test.
-Notification Service consumption remains unverified.
+Notification Service consumption and persistence were verified.
 
 ### ConsentRevoked — Proposed Event
 
@@ -525,7 +517,7 @@ to the existing dual-write limitation.
 Jira: LV-60
 Assignment: B.1-B.3
 
-Proposed caller: dictionary-service.
+Implemented resilient caller: dictionary-service.
 Called service: recording-service.
 
 Transcription Service must also enforce recording access
@@ -541,10 +533,10 @@ provided its authorization semantics meet the requirement.
 ### Required Behavior
 
 - Relay the authenticated user's JWT.
-- Connect timeout: 1 second (proposed).
-- Read timeout: 2 seconds (proposed).
+- Connect timeout: 1 second.
+- Read timeout: 2 seconds.
 - Retry only transient failures.
-- Maximum attempts: 3 (proposed).
+- Maximum attempts: 3.
 - Use exponential backoff.
 - Do not retry permanent 4xx responses.
 - Configure a Resilience4j circuit breaker.
@@ -588,7 +580,7 @@ authorization denial, service failure, and recovery.
 
 ### Remaining Verification and Limitations
 
-- Actual cross-service consent revocation tests.
+- Cross-service consent revocation tests passed in both environments.
 - Worst-case revocation time measurement.
 - Private recording and community access rules.
 - Concurrent revocation and submission race conditions.
@@ -613,7 +605,7 @@ Owner: Ethan
 
 - All user-facing business flows must work through Edge Service.
 - Existing routes and token relay must remain functional.
-- Notification routing is added if Notification exposes an API.
+- Notification Service routing is available through /notification.
 - CSRF protection remains enabled.
 - Edge issues the XSRF-TOKEN cookie.
 - State-changing requests provide the X-XSRF-TOKEN header.
@@ -623,8 +615,8 @@ Owner: Ethan
 
 Jira: LV-63, LV-64, LV-65, LV-66
 
-The shared platform and all implemented application services
-will run inside a local minikube cluster.
+The shared platform and all five application services
+run inside a local minikube cluster.
 
 Platform services:
 
@@ -669,25 +661,95 @@ Jira: LV-62
 - Target complete Kubernetes deployment by Thursday evening.
 - Reserve Friday for final verification and submission.
 
-## Pending Contract Decisions
+## Outstanding Requirements and Decisions
 
-Before implementing affected interfaces, the team must confirm:
+The following items require confirmation against the
+original project description or additional team evidence:
 
-1. Exact role permissions for transcription and dictionary work.
-2. Claiming and submission request and response formats.
-3. Community membership and recording access rules.
-4. Notification triggers, recipients, and required behavior.
-5. Required synchronous authorization caller and endpoint.
-6. Required consent revocation guarantees and measurements.
-7. Required additional RabbitMQ events and consumers.
-8. The designated HPA scaling service.
+1. Community membership and recording access rules.
+2. Project-specific signature challenge guarantees and measurements.
+3. Whether additional consent-related events are required.
+4. The designated HPA scaling service.
+5. Whether additional notification behavior is required.
 
-## Approval
+The implemented transcription, translation, dictionary,
+notification, and authorization flows have passed
+end-to-end integration verification.
 
-This Sprint 2 section is a proposed extension of the
-Sprint 1 contracts, not a statement of completed implementation.
+## Contract Approval
 
-All four team members must agree to shared interfaces.
+This Sprint 2 section documents implemented interfaces,
+observed verification results, and outstanding requirements.
+
 Contract changes require a reviewed pull request.
-Each member's agreement must be recorded before the
-affected interfaces are implemented.
+
+## Final Sprint 2 Implementation Verification
+
+Verified on December 11, 2026.
+
+### Application Integration
+
+- Five application services integrated.
+- Four platform services integrated.
+- All 29 Docker Compose integration checks passed.
+- All 29 Kubernetes integration checks passed.
+- All nine Kubernetes workloads reached Ready status.
+- Authentication and CSRF protection verified through Edge.
+- Recording, transcription, translation and dictionary flows verified.
+- Notification persistence verified.
+- Cross-service consent revocation verified.
+
+### Resilience
+
+Dictionary Service implements synchronous recording
+authorization with JWT relay, timeouts, retry,
+exponential backoff and a circuit breaker.
+
+Dependency outage testing verified safe denial,
+circuit breaker opening and recovery without restarting
+Dictionary Service.
+
+### CI/CD
+
+All five application pipelines passed on main.
+
+All five public GHCR packages were verified using both
+the latest tag and the full main-branch commit SHA.
+
+Both tags resolved to the same image digest for each service.
+
+### Kubernetes
+
+The development environment uses Kustomize and Tilt.
+
+Dictionary Service currently has an autoscaling/v2 HPA
+with a minimum of one replica, maximum of three replicas,
+and a CPU utilization target of 70 percent.
+
+The designated scaling service still requires confirmation
+against the original project description.
+
+All three mandatory Kubernetes reliability demonstrations
+were performed and documented.
+
+### Remaining Verification and Limitations
+
+- Independent fresh-clone execution on another team member's machine.
+- Project-specific signature challenge requirements and measurements.
+- Confirmation of the designated autoscaling service.
+- Confirmation of community-specific authorization requirements.
+- Event publication after commit retains a possible dual-write gap.
+- External notification delivery is not implemented.
+- Per-request consent checks cannot guarantee cancellation of
+  requests already in progress when consent is revoked.
+
+This section records observed implementation results.
+It does not imply that every originally proposed interface
+was implemented or that all outstanding requirements were verified.
+
+### Supporting Evidence
+
+- transcription-integration.md
+- demo.md
+- https://github.com/living-voices-team2/living-voices-deployment/blob/main/docs/kubernetes.md
+- https://github.com/orgs/living-voices-team2/packages
