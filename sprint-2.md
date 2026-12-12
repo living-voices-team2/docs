@@ -95,22 +95,22 @@ The final Kubernetes and integration results were reported by Pratik Patel after
 - Remaining story points: 0
 - Completed subtasks: 43 of 44 
 - Total estimated effort: 27 hours
-- Total logged effort: 31 hours and 45 minutes
+- Total logged effort: 32 hours and 15 minutes
 - Total available capacity: 40h
 
 ### Estimated versus Actual Hours
 
 | Team Member | Estimated Hours | Actual Hours | Difference |
 |---|---:|---:|---:|
-| Pratik Patel | 10h 15m | 9h 37m | -38m |
+| Pratik Patel | 10h 15m | 10h 7m | -8m |
 | Ethan Pautsch | 6h | 6h 3m | +3m |
 | Nikhil Patel | 5h 30m | 11h | +5h30m |
 | Alexis Sliwak | 5h 15m | 5h 5m | -10m |
-| Total | 27h | 31h 45m | +4h 45m |
+| Total | 27h | 32h 15m | +5h 15m |
 
 ### Estimate versus Actual Reflection
 
-The team estimated 27 hours of work and logged 31 hours and 45 minutes, exceeding the original estimate by 4 hours and 45 minutes (17.6%). 
+The team estimated 27 hours of work and logged 32 hours and 15 minutes, exceeding the original estimate by 5 hours and 15 minutes (19.4%). 
 Despite exceeding the estimate, the team remained within its planned 40-hour capacity.
 
 ## Burndown Chart
@@ -239,7 +239,7 @@ All planned Sprint 2 stories are marked Done in Jira. The remaining subtask is d
 
 The team completed all 15 Sprint 2 stories, representing 35 of 35 story points (100%). Of the 44 subtasks, 43 were completed, with LV-111 remaining To Do.
 
-The team logged 31 hours and 45 minutes against an estimated 27 hours, remaining within the planned 40-hour capacity.
+The team logged 32 hours and 15 minutes against an estimated 27 hours, remaining within the planned 40-hour capacity.
 
 All five application services were successfully integrated in Kubernetes, all 29 integration checks passed, and all five CI/CD pipelines succeeded. 
 The team also completed the Kubernetes reliability demonstrations and identified improvements in testing, communication, and project tracking for 
